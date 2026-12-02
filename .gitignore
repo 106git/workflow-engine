@@ -1,0 +1,7 @@
+*.sqlite*
+__pycache__/
+/outage
+/.env
+
+/node_modules/
+/dist/

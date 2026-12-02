@@ -1,0 +1,19 @@
+{
+  "devDependencies": {
+    "@types/node": "https://registry.npmjs.org/@types/node/-/node-24.13.5.tgz",
+    "esbuild": "https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz",
+    "playwright-core": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.63.0.tgz",
+    "typescript": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+    "undici-types": "https://registry.npmjs.org/undici-types/-/undici-types-7.18.2.tgz"
+  },
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit --strict --module nodenext --target es2023 --types node gateway.ts",
+    "build": "node build-dashboard.mjs"
+  },
+  "dependencies": {
+    "react": "https://registry.npmjs.org/react/-/react-19.3.0.tgz",
+    "react-dom": "https://registry.npmjs.org/react-dom/-/react-dom-19.3.0.tgz",
+    "scheduler": "https://registry.npmjs.org/scheduler/-/scheduler-0.28.0.tgz"
+  }
+}

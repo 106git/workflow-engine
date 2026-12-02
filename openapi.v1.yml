@@ -1,0 +1,108 @@
+openapi: 3.1.0
+info:
+  title: Workflow dispatch API
+  version: 1.0.0
+security:
+  - readerOrWriter: []
+paths:
+  /healthz:
+    get:
+      security: []
+      responses:
+        '200': {description: Gateway available}
+  /v1/workflows:
+    get:
+      responses:
+        '200':
+          description: Latest 50 workflows
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Workflow'}
+        '401': {description: Invalid credentials}
+        '429': {description: Rate limit reached}
+    post:
+      security:
+        - writer: []
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,80}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reference]
+              properties:
+                reference: {type: string, pattern: '^[A-Za-z0-9_-]{1,80}$'}
+      responses:
+        '202': {$ref: '#/components/responses/Accepted'}
+        '400': {description: Invalid key or body}
+        '401': {description: Invalid credentials}
+        '403': {description: Writer permission required}
+        '409': {description: The key was assigned to a different payload}
+        '429': {description: Rate limit reached}
+  /v1/workflows/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: Workflow and its latest 100 audit entries
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Workflow'}
+        '401': {description: Invalid credentials}
+        '404': {description: Workflow missing}
+        '429': {description: Rate limit reached}
+  /v1/workflows/{id}/replay:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      security:
+        - writer: []
+      responses:
+        '202': {$ref: '#/components/responses/Accepted'}
+        '401': {description: Invalid credentials}
+        '403': {description: Writer permission required}
+        '404': {description: Workflow missing}
+        '409': {description: Workflow is outside a failed state}
+        '429': {description: Rate limit reached}
+components:
+  securitySchemes:
+    readerOrWriter: {type: http, scheme: bearer, description: Reader or writer credential}
+    writer: {type: http, scheme: bearer, description: Writer credential}
+  parameters:
+    Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+  responses:
+    Accepted:
+      description: Durable workflow accepted
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id]
+            properties:
+              id: {type: string, format: uuid}
+  schemas:
+    Workflow:
+      type: object
+      required: [id, state, attempts, error]
+      properties:
+        id: {type: string, format: uuid}
+        state: {type: string, enum: [queued, legacy_failed, delivery_pending, delivery_failed, completed]}
+        attempts: {type: integer, minimum: 0}
+        due: {type: integer, minimum: 0, description: Unix epoch milliseconds}
+        error: {type: [string, 'null']}
+        history:
+          type: array
+          items:
+            type: object
+            required: [event, detail, at]
+            properties:
+              event: {type: string}
+              detail: {type: [string, 'null']}
+              at: {type: integer, minimum: 0}

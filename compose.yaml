@@ -1,0 +1,25 @@
+services:
+  gateway:
+    build: .
+    environment:
+      BRIDGE_BIND: 0.0.0.0
+      BRIDGE_DB: /data/bridge.sqlite
+      BRIDGE_LEGACY: http://legacy:8091
+      BRIDGE_WRITER_TOKEN: "${BRIDGE_WRITER_TOKEN:?required}"
+      BRIDGE_READER_TOKEN: "${BRIDGE_READER_TOKEN:?required}"
+      BRIDGE_WEBHOOK_SECRET: "${BRIDGE_WEBHOOK_SECRET:?required}"
+    ports: ["127.0.0.1:8090:8090"]
+    volumes: ["gateway-data:/data"]
+  legacy:
+    image: python:3.12-slim
+    working_dir: /app
+    command: ["python", "legacy.py"]
+    environment:
+      LEGACY_BIND: 0.0.0.0
+      LEGACY_DB: /data/legacy.sqlite
+      LEGACY_FAULT_FILE: /app/outage
+      BRIDGE_WEBHOOK_SECRET: "${BRIDGE_WEBHOOK_SECRET:?required}"
+    volumes: [".:/app:ro", "legacy-data:/data"]
+volumes:
+  gateway-data:
+  legacy-data:
