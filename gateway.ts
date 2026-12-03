@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 
-type Job = { id: string; key: string; payload: string; state: string; attempts: number;
+type JobState = 'queued' | 'delivery_pending' | 'legacy_failed' | 'delivery_failed' | 'completed';
+type Job = { id: string; key: string; payload: string; state: JobState; attempts: number;
   due: number; error: string | null };
 const env = process.env;
 const writer = env.BRIDGE_WRITER_TOKEN;
@@ -15,6 +16,10 @@ if (!writer || !reader || !secret || [writer, reader, secret].some(value => valu
 }
 const legacy = env.BRIDGE_LEGACY ?? 'http://127.0.0.1:8091';
 const webhook = env.BRIDGE_WEBHOOK ?? legacy + '/webhook';
+const parallelism = Number(env.BRIDGE_WORKERS ?? 1);
+if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 16) {
+  throw new Error('BRIDGE_WORKERS must be an integer in [1, 16]');
+}
 const db = new DatabaseSync(env.BRIDGE_DB ?? 'bridge.sqlite');
 db.exec(`
  PRAGMA journal_mode=WAL;
@@ -36,7 +41,7 @@ const audit = db.prepare('INSERT INTO audit(id,event,detail,at) VALUES(?,?,?,?)'
 const update = db.prepare('UPDATE jobs SET state=?, attempts=?, due=?, error=? WHERE id=?');
 const find = db.prepare('SELECT * FROM jobs WHERE id=?');
 const byKey = db.prepare('SELECT * FROM jobs WHERE key=?');
-const next = db.prepare(`SELECT * FROM jobs WHERE due<=? AND
+const next = db.prepare(`SELECT * FROM jobs WHERE due<=? AND id NOT IN (SELECT value FROM json_each(?)) AND
  ((state='queued' AND ? >= COALESCE((SELECT until_ms FROM circuit WHERE stage='queued'),0))
  OR (state='delivery_pending' AND ? >= COALESCE((SELECT until_ms FROM circuit WHERE stage='delivery_pending'),0)))
  ORDER BY due, rowid LIMIT 1`);
@@ -57,15 +62,13 @@ function reply(res: ServerResponse, code: number, body: unknown) {
     'X-Content-Type-Options': 'nosniff'});
   res.end(JSON.stringify(body));
 }
-function move(job: Job, state: string, attempts: number, due: number, error: string | null) {
+function move(job: Job, state: JobState, attempts: number, due: number, error: string | null) {
   update.run(state, attempts, due, error, job.id);
   audit.run(job.id, state, error, Date.now());
 }
-let active: Promise<void> | undefined;
-async function tick() {
-  const now = Date.now();
-  const job = next.get(now, now, now) as Job | undefined;
-  if (!job) return;
+const active = new Map<string, Promise<void>>();
+
+async function dispatch(job: Job, now: number) {
   const stage = job.state;
   const isDelivery = stage === 'delivery_pending';
   const body = isDelivery ? JSON.stringify({id: job.id, type: 'workflow.completed'}) : job.payload;
@@ -101,8 +104,15 @@ async function tick() {
   });
 }
 const timer = setInterval(() => {
-  if (active) return;
-  active = tick().catch(error => console.error(error)).finally(() => {active = undefined;});
+  while (active.size < parallelism) {
+    const now = Date.now();
+    const job = next.get(now, JSON.stringify([...active.keys()]), now, now) as Job | undefined;
+    if (!job) break;
+    // No await between selection and claiming in this single gateway process.
+    const task = dispatch(job, now).catch(error => console.error(error))
+      .finally(() => { active.delete(job.id); });
+    active.set(job.id, task);
+  }
 }, 40);
 const buckets = new Map<string,{minute:number;count:number}>();
 async function body(req: IncomingMessage): Promise<unknown> {
@@ -113,7 +123,7 @@ async function body(req: IncomingMessage): Promise<unknown> {
     const part = Buffer.from(chunk);
     bytes += part.length;
     if (bytes > 8192) {
-      // Skip the remainder without accumulating it. Request time and size are bounded below.
+      // Stop buffering once the body exceeds the configured limit.
       return null;
     }
     parts.push(part);
@@ -195,7 +205,7 @@ async function route(req: IncomingMessage,res: ServerResponse) {
 server.listen(Number(env.BRIDGE_PORT ?? 8090),env.BRIDGE_BIND ?? '127.0.0.1');
 function shutdown() {
   clearInterval(timer);
-  server.close(() => { void Promise.resolve(active).finally(() => db.close()); });
+  server.close(() => { void Promise.allSettled([...active.values()]).then(() => db.close()); });
 }
 process.once('SIGINT',shutdown);
 process.once('SIGTERM',shutdown);
