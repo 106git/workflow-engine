@@ -1,0 +1,2 @@
+# Keep GitHub language statistics focused on the core TypeScript gateway
+*.py linguist-detectable=false
